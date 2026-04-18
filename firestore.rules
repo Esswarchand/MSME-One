@@ -1,0 +1,166 @@
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: businesses
+// Document ID: {userId}
+// Fields:
+//   - name: string (required, 1-100 chars) - Business Name
+//   - gstin: string (required, 1-20 chars) - GST ID
+//   - address: string (required, 1-500 chars) - Physical address
+//   - currency: string (required, enum ['INR', 'USD'])
+//   - updatedAt: timestamp (required)
+//
+// Collection: users/{userId}/products
+// Document ID: {productId}
+// Fields:
+//   - name: string (required, 1-100 chars)
+//   - sku: string (required, 1-50 chars)
+//   - hsn: string (required, 1-20 chars)
+//   - price: number (required, >= 0)
+//   - stock: number (required)
+//   - updatedAt: timestamp (required)
+//
+// Collection: users/{userId}/customers
+// Document ID: {customerId}
+// Fields:
+//   - name: string (required, 1-100 chars)
+//   - phone: string (required, 1-20 chars)
+//   - email: string (optional, email format)
+//   - gstin: string (optional)
+//   - totalOutstanding: number (optional, default 0)
+//   - updatedAt: timestamp (required)
+//
+// Collection: users/{userId}/invoices
+// Document ID: {invoiceId}
+// Fields:
+//   - invoiceNumber: string (required, 1-50 chars)
+//   - customerId: string (required)
+//   - customerName: string (required)
+//   - items: list (required)
+//   - subtotal: number (required)
+//   - gst: number (required)
+//   - total: number (required)
+//   - amountPaid: number (required)
+//   - status: string (required, enum)
+//   - remainingBalance: number (required)
+//   - createdAt: timestamp (required)
+//
+// Collection: users/{userId}/payments
+// Document ID: {paymentId}
+// Fields:
+//   - invoiceId: string (required)
+//   - customerId: string (required)
+//   - amount: number (required, > 0)
+//   - paymentMethod: string (required)
+//   - date: timestamp (required)
+//
+// ===============================================================
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        (request.auth.token.email == "eswarkalki1010@gmail.com" && request.auth.token.email_verified == true);
+    }
+    
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidBusiness(data) {
+      return hasRequiredFields(['name', 'gstin', 'address', 'currency']) &&
+             data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+             data.gstin is string && data.gstin.size() > 0 && data.gstin.size() <= 20 &&
+             data.address is string && data.address.size() > 0 && data.address.size() <= 500 &&
+             data.currency in ['INR', 'USD'] &&
+             (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidProduct(data) {
+      return hasRequiredFields(['name', 'sku', 'hsn', 'price', 'stock']) &&
+             data.name is string && data.name.size() > 0 &&
+             data.price is number && data.price >= 0;
+    }
+
+    function isValidCustomer(data) {
+      return hasRequiredFields(['name', 'phone']) &&
+             data.name is string && data.name.size() > 0 &&
+             data.phone is string;
+    }
+
+    function isValidInvoice(data) {
+      return hasRequiredFields(['invoiceNumber', 'customerId', 'total', 'amountPaid', 'status']) &&
+             data.total is number && data.total >= 0 &&
+             data.status in ['Paid', 'Partial', 'Unpaid'];
+    }
+
+    function isValidPayment(data) {
+      return hasRequiredFields(['invoiceId', 'customerId', 'amount']) &&
+             data.amount is number && data.amount > 0;
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /businesses/{targetUserId} {
+      allow read: if isOwner(targetUserId) || isAdmin();
+      allow create, update: if isOwner(targetUserId) && isValidBusiness(request.resource.data);
+    }
+
+    match /users/{userId} {
+      match /products/{productId} {
+        allow read: if isOwner(userId) || isAdmin();
+        allow create, update: if isOwner(userId) && isValidProduct(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+      
+      match /customers/{customerId} {
+        allow read: if isOwner(userId) || isAdmin();
+        allow create, update: if isOwner(userId) && isValidCustomer(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+      
+      match /invoices/{invoiceId} {
+        allow read: if isOwner(userId) || isAdmin();
+        allow create, update: if isOwner(userId) && isValidInvoice(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+      
+      match /payments/{paymentId} {
+        allow read: if isOwner(userId) || isAdmin();
+        allow create: if isOwner(userId) && isValidPayment(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+    }
+    
+    // Default deny for everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
